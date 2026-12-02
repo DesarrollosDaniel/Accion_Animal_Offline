@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Camera, ChevronDown, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, Info, MoreHorizontal, PawPrint, Pencil, Plus, RotateCcw, ShieldCheck, Siren, Stethoscope, Trash2, X } from 'lucide-react'
+import { Camera, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Image as ImageIcon, Info, MoreHorizontal, PawPrint, Pencil, Plus, RotateCcw, ShieldCheck, Siren, Stethoscope, Trash2, X } from 'lucide-react'
 import { localFileUrl, uploadLocalFile } from '../lib/localFiles'
 import { verifyLocalPassword } from '../lib/localAuth'
 import { localData, localWrite } from '../lib/localApi'
@@ -640,12 +640,13 @@ function ClinicalRecordForm({ pet, userId, professionalName, record, onSaved, on
   )
 }
 
-export function PetDetails({ pet, userId, refreshSignal, role, professionalName, onPetChanged, onPetDeleted, onRecordsChanged }: {
+export function PetDetails({ pet, userId, refreshSignal, role, professionalName, onCopyGuardian, onPetChanged, onPetDeleted, onRecordsChanged }: {
   pet: DetailedPet
   userId: string
   refreshSignal: number
   role: Role
   professionalName: string
+  onCopyGuardian: () => void
   onPetChanged: (pet: DetailedPet, movedList?: boolean) => void
   onPetDeleted: () => void
   onRecordsChanged: () => void
@@ -836,7 +837,7 @@ export function PetDetails({ pet, userId, refreshSignal, role, professionalName,
           {canEdit && <label className="photo-change-button"><Camera size={15} /> {changingPhoto ? 'Cambiando…' : 'Cambiar foto'}<input type="file" accept=".bmp,.gif,.jfif,.jpeg,.jpg,.png,.webp,image/*" disabled={changingPhoto} onChange={(event) => void changePhoto(event)} /></label>}
           {photoMessage && <span className="photo-message" role="status">{photoMessage}</span>}
         </div>
-        <div className="pet-profile-heading"><p className="eyebrow">Ficha completa</p><h3>{pet.name}</h3><span className={`status ${pet.status}`}>{displayStatus(pet.status)}</span>{canEdit && <div className="pet-profile-actions"><details className="action-menu"><summary className="icon-button action-menu-trigger" aria-label={`Acciones de ${pet.name}`} title="Acciones"><MoreHorizontal size={20} /></summary><div className="action-menu-popover" role="menu"><button type="button" role="menuitem" disabled={loadingPetEdit} onClick={() => void editPetProfile()}>{loadingPetEdit ? <><RotateCcw size={15} /> Cargando versión actual…</> : <><Pencil size={15} /> Editar información</>}</button><button type="button" role="menuitem" className={pet.status === 'active' ? 'warning' : ''} disabled={changingStatus || loadingPetEdit} onClick={() => void changeStatus()}>{pet.status === 'active' ? <><span aria-hidden="true">🌈</span> Mandar a decesos</> : <><RotateCcw size={15} /> Reactivar mascota</>}</button><button type="button" role="menuitem" className="destructive" onClick={() => setDeleteTarget({ kind: 'pet' })}><Trash2 size={15} /> Eliminar mascota</button></div></details></div>}</div>
+        <div className="pet-profile-heading"><p className="eyebrow">Ficha completa</p><h3>{pet.name}</h3><span className={`status ${pet.status}`}>{displayStatus(pet.status)}</span>{canEdit && <div className="pet-profile-actions"><details className="action-menu"><summary className="icon-button action-menu-trigger" aria-label={`Acciones de ${pet.name}`} title="Acciones"><MoreHorizontal size={20} /></summary><div className="action-menu-popover" role="menu"><button type="button" role="menuitem" disabled={loadingPetEdit} onClick={() => void editPetProfile()}>{loadingPetEdit ? <><RotateCcw size={15} /> Cargando versión actual…</> : <><Pencil size={15} /> Editar información</>}</button><button type="button" role="menuitem" onClick={onCopyGuardian}><Copy size={15} /> Copiar datos</button><button type="button" role="menuitem" className={pet.status === 'active' ? 'warning' : ''} disabled={changingStatus || loadingPetEdit} onClick={() => void changeStatus()}>{pet.status === 'active' ? <><span aria-hidden="true">🌈</span> Mandar a decesos</> : <><RotateCcw size={15} /> Reactivar mascota</>}</button><button type="button" role="menuitem" className="destructive" onClick={() => setDeleteTarget({ kind: 'pet' })}><Trash2 size={15} /> Eliminar mascota</button></div></details></div>}</div>
         {note && <div className="pet-alert-note"><Info size={22} /><div><strong>Información clave sobre la mascota o tutor</strong><p>{note.body}</p></div></div>}
         <div className="detail-grid">
           <DetailItem label="Especie" value={valueOrDash(pet.species)} />

@@ -259,7 +259,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   )
 }
 
-function PetForm({ userId, onClose, onQueued }: { userId: string; onClose: () => void; onQueued: (petId: string) => void }) {
+function PetForm({ userId, guardian, onClose, onQueued }: { userId: string; guardian?: Pet; onClose: () => void; onQueued: (petId: string) => void }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [species, setSpecies] = useState<keyof typeof vaccineOptions | ''>('')
@@ -364,12 +364,12 @@ function PetForm({ userId, onClose, onQueued }: { userId: string; onClose: () =>
         {vaccination.vaccine_name && <button type="button" className="icon-button danger-icon" aria-label={`Quitar vacuna ${vaccination.vaccine_name}`} title="Quitar vacuna" onClick={() => removeVaccine(index)}><X size={17} /></button>}
       </div>)}
       <div className="form-section-title span-2"><span>Tutor de esta mascota</span><small>Los datos pueden repetirse en otras mascotas.</small></div>
-      <label>Nombre del tutor<input name="guardian_name" required maxLength={200} /></label>
-      <label>Teléfono del tutor<input name="guardian_phone" type="tel" maxLength={40} /></label>
-      <label>Colonia<input name="guardian_address" maxLength={200} /></label>
-      <label>Calle<input name="guardian_street" maxLength={200} /></label>
-      <label>Número<input name="guardian_number" maxLength={40} /></label>
-      <label className="span-2">¿Cómo conoció la clínica?<input name="referral_source" maxLength={200} /></label>
+      <label>Nombre del tutor<input name="guardian_name" defaultValue={guardian?.guardian_name || ''} required maxLength={200} /></label>
+      <label>Teléfono del tutor<input name="guardian_phone" type="tel" defaultValue={guardian?.guardian_phone || ''} maxLength={40} /></label>
+      <label>Colonia<input name="guardian_address" defaultValue={guardian?.guardian_address || ''} maxLength={200} /></label>
+      <label>Calle<input name="guardian_street" defaultValue={guardian?.guardian_street || ''} maxLength={200} /></label>
+      <label>Número<input name="guardian_number" defaultValue={guardian?.guardian_number || ''} maxLength={40} /></label>
+      <label className="span-2">¿Cómo conoció la clínica?<input name="referral_source" defaultValue={guardian?.referral_source || ''} maxLength={200} /></label>
       {error && <p className="form-error span-2">{error}</p>}
       <div className="form-actions span-2">
         <button type="button" className="button secondary" onClick={onClose}>Cancelar</button>
@@ -547,7 +547,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
-  const [modal, setModal] = useState<'pet' | 'create-user' | null>(null)
+  const [modal, setModal] = useState<'pet' | 'pet-copy' | 'create-user' | null>(null)
   const [userToDelete, setUserToDelete] = useState<Profile | null>(null)
   const [userToReactivate, setUserToReactivate] = useState<Profile | null>(null)
   const [selectedPetId, setSelectedPetId] = useState<string | null>(restoredWorkspace.selectedPetId)
@@ -845,7 +845,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
                     <button className="button primary" onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(null) }}><ArrowLeft size={18} /> Volver a resultados</button>
                     <div><p className="eyebrow">Detalle de mascota</p><h3 id="selected-pet-title">{selectedPet.name}</h3></div>
                   </header>
-                  <Suspense fallback={<p>Cargando ficha…</p>}><PetDetails key={selectedPet.id} pet={selectedPet} userId={session.user.id} refreshSignal={syncEpoch} role={profile.role} professionalName={profile.display_name} onPetChanged={(updatedPet, movedList = false) => { setPets((current) => current.map((item) => item.id === updatedPet.id ? updatedPet : item)); setSearchResults((current) => current?.map((item) => item.id === updatedPet.id ? updatedPet : item) || null); if (movedList) { setSelectedPetId(null); void loadData() } }} onPetDeleted={() => { setSelectedPetId(null); setSearchResults(null); void loadData() }} onRecordsChanged={() => void localData<{ activePets: number; inactivePets: number; clinicalRecords: number }>('summary').then(setDashboardCounts).catch((cause) => setError(String(cause)))} /></Suspense>
+                  <Suspense fallback={<p>Cargando ficha…</p>}><PetDetails key={selectedPet.id} pet={selectedPet} userId={session.user.id} refreshSignal={syncEpoch} role={profile.role} professionalName={profile.display_name} onCopyGuardian={() => setModal('pet-copy')} onPetChanged={(updatedPet, movedList = false) => { setPets((current) => current.map((item) => item.id === updatedPet.id ? updatedPet : item)); setSearchResults((current) => current?.map((item) => item.id === updatedPet.id ? updatedPet : item) || null); if (movedList) { setSelectedPetId(null); void loadData() } }} onPetDeleted={() => { setSelectedPetId(null); setSearchResults(null); void loadData() }} onRecordsChanged={() => void localData<{ activePets: number; inactivePets: number; clinicalRecords: number }>('summary').then(setDashboardCounts).catch((cause) => setError(String(cause)))} /></Suspense>
                 </section>
               ) : filteredPets.length === 0 ? <EmptyState icon={PawPrint} title="Sin resultados" text={search ? 'Prueba con otro término de búsqueda.' : 'Todavía no hay mascotas registradas.'} /> : (
                 <div className="table-wrap responsive-table pet-table-wrap"><table><thead><tr><th>Mascota</th><th>Tutor</th><th>Teléfono</th><th>Especie / raza</th><th>Estado</th><th>Registro</th><th className="actions-column">Acción</th></tr></thead><tbody>{filteredPets.map((pet) => <tr className="clickable-row" key={pet.id} tabIndex={0} onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(pet.id) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pendingCreatedPetId.current = null; setSelectedPetId(pet.id) } }}><td data-label="Mascota"><div className="name-cell"><PetAvatar pet={pet} size={17} /><strong>{pet.name}</strong></div></td><td data-label="Tutor">{pet.guardian_name}</td><td data-label="Teléfono">{pet.guardian_phone || '—'}</td><td data-label="Especie / raza">{[pet.species, pet.breed].filter(Boolean).join(' · ') || '—'}</td><td data-label="Estado"><span className={`status ${pet.status}`}>{pet.status === 'active' ? 'Activo' : 'Deceso'}</span></td><td data-label="Registro">{formatDate(pet.created_at)}</td><td className="actions-column"><button className="text-button detail-button" onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(pet.id) }} aria-label={`Ver detalle de ${pet.name}`}>Abrir ficha</button></td></tr>)}</tbody></table></div>
@@ -864,7 +864,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
         </div>
       </main>
 
-      {modal === 'pet' && <Modal title="Registrar mascota" onClose={() => setModal(null)}><PetForm userId={session.user.id} onClose={() => setModal(null)} onQueued={(petId) => { pendingCreatedPetId.current = petId }} /></Modal>}
+      {(modal === 'pet' || (modal === 'pet-copy' && selectedPet)) && <Modal title="Registrar mascota" onClose={() => setModal(null)}><PetForm userId={session.user.id} guardian={modal === 'pet-copy' ? selectedPet || undefined : undefined} onClose={() => setModal(null)} onQueued={(petId) => { pendingCreatedPetId.current = petId }} /></Modal>}
       {modal === 'create-user' && <Modal title="Crear acceso" onClose={() => setModal(null)}><CreateUserForm onClose={() => setModal(null)} onCreated={async () => { await loadData(); setNotice('Acceso creado y validado. La persona ya puede iniciar sesión con el correo y la contraseña definidos.') }} /></Modal>}
       {userToDelete && <Modal title="Desactivar usuario" onClose={() => setUserToDelete(null)}><DeleteUserForm user={userToDelete} onClose={() => setUserToDelete(null)} onDeleted={async () => { await loadData(); setProfiles(await localData<Profile[]>('profiles')); setNotice('Usuario desactivado. Sus acciones, expedientes y archivos se conservaron.') }} /></Modal>}
       {userToReactivate && <Modal title="Reactivar usuario" onClose={() => setUserToReactivate(null)}><ReactivateUserForm user={userToReactivate} onClose={() => setUserToReactivate(null)} onReactivated={async () => { await loadData(); setProfiles(await localData<Profile[]>('profiles')); setNotice('Usuario reactivado. Ya puede iniciar sesión con las nuevas credenciales.') }} /></Modal>}
