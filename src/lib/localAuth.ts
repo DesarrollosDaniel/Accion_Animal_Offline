@@ -19,9 +19,13 @@ export async function verifyLocalPassword(password: string) {
   await authRequest('/api/local-auth/verify', { password })
 }
 
-export async function currentLocalUser(): Promise<LocalUser | null> {
-  const response = await fetch('/api/local-session', { credentials: 'same-origin' })
+export async function getLocalSession(signal: AbortSignal): Promise<{ user: LocalUser | null; serverInstance: string }> {
+  const response = await fetch('/api/local-session', { credentials: 'same-origin', signal })
   if (!response.ok) throw new Error('No fue posible consultar la sesión local.')
-  const result = await response.json() as { user: LocalUser | null }
-  return result.user
+  return response.json()
+}
+
+export async function clearLocalSession(signal: AbortSignal) {
+  const response = await fetch('/api/local-session', { method: 'DELETE', credentials: 'same-origin', signal })
+  if (!response.ok) throw new Error('No fue posible cerrar la sesión. Inténtalo de nuevo cuando el servidor esté disponible.')
 }

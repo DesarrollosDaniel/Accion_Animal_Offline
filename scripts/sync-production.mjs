@@ -7,6 +7,10 @@ import { sendPending, syncErrorCode, receiveProfiles, receivePetBatch, receiveNe
 assertProductionEnvironment()
 const mode = process.argv[2] || '--check'
 if (process.argv.length > 3 || !['--check', '--once', '--watch'].includes(mode)) throw new Error('Uso: sync-production.mjs [--check|--once|--watch]')
+const batchSize = Number(process.env.AA_SYNC_BATCH_SIZE ?? '50')
+if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 500) {
+  throw new Error('AA_SYNC_BATCH_SIZE debe ser un entero entre 1 y 500.')
+}
 if (!process.env.AA_DB_PASSWORD || !process.env.AA_PROD_WORKER_PASSWORD
   || !/^aws-[a-z0-9-]+\.pooler\.supabase\.com$/.test(process.env.AA_PROD_DB_HOST || '')) {
   throw new Error('Carga host de Session pooler y contraseñas local/del trabajador de PRODUCCIÓN; no las compartas.')
@@ -77,7 +81,7 @@ try {
         if (!profilesReported || mode === '--once') console.log('Perfiles de PRODUCCIÓN recibidos:', profiles)
         profilesReported = true
         stage = 'envío de la cola'
-        const counts = await sendPending(local, remote)
+        const counts = await sendPending(local, remote, batchSize)
         const unresolved = await local.query("SELECT EXISTS (SELECT 1 FROM aa_local.sync_operations WHERE status <> 'confirmed') AS pending")
         await local.query("UPDATE aa_local.sync_state SET last_attempt_at = now(), last_success_at = CASE WHEN $1 THEN now() ELSE last_success_at END, last_error = CASE WHEN $1 THEN NULL ELSE 'Hay operaciones pendientes o en conflicto' END, updated_at = now() WHERE stream = 'business_outbound'", [!unresolved.rows[0].pending])
         if (Object.values(counts).some(Boolean) || mode === '--once') console.log('Sincronización de PRODUCCIÓN:', counts)

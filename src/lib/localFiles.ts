@@ -12,10 +12,6 @@ export function localFileUrl(value: string | null) {
   return `/uploaded/${parts.map(encodeURIComponent).join('/')}`
 }
 
-export async function clearLocalSession() {
-  await fetch('/api/local-session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {})
-}
-
 export async function uploadLocalFile(path: string, file: File, signal?: AbortSignal) {
   const target = localFileUrl(path)
   if (!target) throw new Error('La ruta local del archivo no es válida.')

@@ -49,6 +49,6 @@ export function createLocalAuth(pool) {
     }
     if (!await passwordMatches(input.password, credential)) throw new LocalApiError(401, 'Correo o contraseña incorrectos.')
     clearAttempts()
-    return { userId: credential.user_id, email, role: credential.role, displayName: credential.display_name }
+    return { userId: credential.user_id, email, role: credential.role, passwordSalt: credential.password_salt }
   }
 }

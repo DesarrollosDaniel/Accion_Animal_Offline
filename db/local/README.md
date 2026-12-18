@@ -193,11 +193,17 @@ Supabase con un plazo de tres segundos. Si no logra contactar
 Auth, intenta las credenciales locales; un rechazo de contraseña en
 Supabase nunca activa ese respaldo. No se cachean claves inválidas.
 
-`POST /api/local-auth` crea una cookie aleatoria HttpOnly y SameSite Strict
-por ocho horas como máximo, acotada por la vigencia de la validación. Las
-sesiones viven en memoria; reiniciar el servidor exige ingresar de nuevo,
-pero conserva la comprobación de contraseña en PostgreSQL. No hay claves
-ni tokens persistidos en el navegador. Con HTTPS la cookie también es Secure.
+`POST /api/local-auth` crea una cookie aleatoria HttpOnly y SameSite Strict.
+PostgreSQL conserva el hash del token sin vencimiento fijo en `aa_local.sessions`,
+creada por `010_local_sessions.sql`. Con HTTPS la cookie también es Secure.
+La cookie dura 365 días y se renueva en la primera consulta de sesión de cada
+mes. Una sesión de 36 horas que siga vigente pasa al esquema nuevo al consultar
+la sesión. Cerrar sesión revoca el token de ese navegador. Desactivar una cuenta
+o restablecer su contraseña revoca todas sus sesiones.
+
+Las pestañas abiertas comprueban la conexión cada 15 segundos y al volver a
+primer plano. Si la sesión sigue vigente, vuelven a cargar los datos cuando
+Node y PostgreSQL están disponibles.
 
 `GET /api/local-session` restaura la identidad desde la cookie. El resumen,
 la ficha y el perfil se consultan localmente. Los archivos y la API comprueban
@@ -756,10 +762,12 @@ node --env-file=.env.production.local scripts/sync-production.mjs --check
 `scripts/sync-production.mjs --check` verifica la cuenta limitada y muestra
 las operaciones locales que se enviarían. En su primera ejecución, `--once`
 recorre la carga inicial remota en lotes de 500 registros por tabla hasta
-terminarla; en ejecuciones posteriores procesa una pasada de hasta 50
-operaciones pendientes.
-`--watch` repite el ciclo. Solo las
-operaciones explícitas de `aa_local.sync_operations` pueden escribir o eliminar
+terminarla. En ejecuciones posteriores procesa una pasada de hasta 50
+operaciones pendientes por defecto. `--watch` repite el ciclo.
+Para aumentar el límite de envío por ciclo, configura `AA_SYNC_BATCH_SIZE`
+con un entero entre 1 y 500 en `.env.production.local` o en PowerShell antes
+de iniciar el sincronizador, por ejemplo `$env:AA_SYNC_BATCH_SIZE = '200'`.
+Solo las operaciones explícitas de `aa_local.sync_operations` pueden escribir o eliminar
 en Supabase. Una fila ausente en la copia local no genera una eliminación
 remota. La recepción remota modifica únicamente PostgreSQL local y protege
 cambios locales pendientes. Durante el primer recorrido usa pausas de dos

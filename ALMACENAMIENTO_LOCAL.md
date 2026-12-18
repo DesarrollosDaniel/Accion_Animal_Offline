@@ -121,7 +121,7 @@ Supabase valida los datos en ese instante y deja la cuenta confirmada. Si el cor
 - Dueño y Veterinaria pueden escribir y eliminar archivos clínicos.
 - Recepción puede agregar fotos principales, pero no modificar archivos clínicos.
 - El servidor rechaza rutas que intenten salir de la carpeta configurada y no muestra listados de directorios.
-- Las sesiones locales se guardan solamente en memoria; al reiniciar el servidor, cada usuario vuelve a iniciar sesión.
+- Las sesiones de la versión Offline se guardan en el PostgreSQL local sin un vencimiento fijo. El navegador conserva una cookie renovable. Las pestañas abiertas vuelven a consultar al servidor después de un reinicio.
 
 ## Respaldos recomendados
 

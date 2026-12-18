@@ -2,13 +2,14 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { access, copyFile, mkdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertTestEnvironment } from '../scripts/test-environment.mjs'
 import { assertProductionEnvironment, productionRef } from '../scripts/production-environment.mjs'
 import { createLocalPool, handleLocalApi } from './local-api.mjs'
 import { createLocalAuth } from './local-auth.mjs'
+import { createLocalSessions } from './local-sessions.mjs'
 import { LocalApiError, readJsonBody } from './local-writes.mjs'
 import { imageMime } from './image-mime.mjs'
 
@@ -23,7 +24,8 @@ const host = process.env.AA_HOST || '0.0.0.0'
 const port = Number(process.env.AA_PORT || 4173)
 const maxUploadBytes = Number(process.env.AA_MAX_UPLOAD_BYTES || 50 * 1024 * 1024)
 const cookieName = 'aa_local_session'
-const sessions = new Map()
+const sessionCookieMaxAgeSeconds = 365 * 24 * 60 * 60
+const serverInstance = randomUUID()
 
 const mimeTypes = new Map([
   ['.css', 'text/css; charset=utf-8'], ['.gif', 'image/gif'], ['.html', 'text/html; charset=utf-8'],
@@ -58,21 +60,17 @@ function parseCookies(req) {
   }))
 }
 
-function currentSession(req) {
-  const id = parseCookies(req)[cookieName]
-  const session = id && sessions.get(id)
-  if (!session) return null
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(id)
-    return null
-  }
-  return session
+function sessionToken(req) {
+  return parseCookies(req)[cookieName]?.split('.')[0]
 }
 
-function requireSession(req, res) {
-  const session = currentSession(req)
-  if (!session) json(res, 401, { error: 'Inicia sesión para acceder a los archivos locales.' })
-  return session
+function sessionCookieMonth() {
+  return new Date().toISOString().slice(0, 7)
+}
+
+function sessionCookie(req, token, month = sessionCookieMonth()) {
+  // El mes indica cuándo renovar la cookie. PostgreSQL valida únicamente el token.
+  return `${cookieName}=${token}.${month}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${sessionCookieMaxAgeSeconds}${req.socket.encrypted ? '; Secure' : ''}`
 }
 
 function requireSameOrigin(req, res) {
@@ -140,29 +138,28 @@ async function serveFile(req, res, filePath, options = {}) {
   createReadStream(filePath).pipe(res)
 }
 
-async function handleSession(req, res, localPool) {
+async function handleSession(req, res, sessions) {
+  const [token, issuedMonth] = (parseCookies(req)[cookieName] || '').split('.')
   if (req.method === 'GET') {
-    const session = currentSession(req)
-    if (!session || !localPool) return json(res, 200, { user: null })
-    const { rows } = await localPool.query('SELECT role, is_active FROM aa_local.profiles WHERE id = $1', [session.userId])
-    if (!rows[0]?.is_active || rows[0].role !== session.role) return json(res, 200, { user: null })
-    return json(res, 200, { user: { id: session.userId, email: session.email } })
+    const session = await sessions.find(token)
+    if (!session || (session.hasFixedExpiry && !await sessions.removeFixedExpiry(token))) {
+      return json(res, 200, { user: null, serverInstance })
+    }
+    const month = sessionCookieMonth()
+    const headers = issuedMonth === month ? {} : { 'Set-Cookie': sessionCookie(req, token, month) }
+    return json(res, 200, { user: { id: session.userId, email: session.email }, serverInstance }, headers)
   }
   if (!requireSameOrigin(req, res)) return
   if (req.method === 'DELETE') {
-    const id = parseCookies(req)[cookieName]
-    if (id) sessions.delete(id)
+    await sessions.revoke(token)
     return json(res, 200, { ok: true }, { 'Set-Cookie': `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` })
   }
   return json(res, 405, { error: 'Método no permitido.' }, { Allow: 'GET, DELETE' })
 }
 
-async function handleUploaded(req, res, url, storageRoot, localPool) {
-  const session = requireSession(req, res)
-  if (!session) return
-  if (!localPool) return json(res, 503, { error: 'La base de datos local no está configurada.' })
-  const { rows } = await localPool.query('SELECT role, is_active FROM aa_local.profiles WHERE id = $1', [session.userId])
-  if (!rows[0]?.is_active || rows[0].role !== session.role) return json(res, 403, { error: 'Tu perfil local no está activo.' })
+async function handleUploaded(req, res, url, storageRoot, sessions) {
+  const session = await sessions.find(sessionToken(req))
+  if (!session) return json(res, 401, { error: 'Inicia sesión para acceder a los archivos locales.' })
   const { relative, target } = requestedStoragePath(storageRoot, url.pathname)
   if (req.method === 'GET' || req.method === 'HEAD') {
     const resolved = await realpath(target)
@@ -242,11 +239,13 @@ async function start() {
   }
   const storageRoot = await realpath(path.resolve(projectRoot, storageSetting))
   const localPool = createLocalPool()
+  const sessions = createLocalSessions(localPool)
   if (localPool) {
+    localPool.on('error', (error) => console.error('Conexión ociosa de PostgreSQL interrumpida:', error.code || error.message))
     try {
       const { rows } = await localPool.query(
         `SELECT current_user AS db_user, current_database() AS db_name,
-          to_regclass('aa_local.pets') AS pets_table,
+          to_regclass('aa_local.pets') AS pets_table, to_regclass('aa_local.sessions') AS sessions_table,
           EXISTS (SELECT 1 FROM aa_local.profiles p JOIN aa_local.login_credentials c ON c.user_id = p.id
             WHERE p.role = 'owner' AND p.is_active) AS owner_ready`,
       )
@@ -254,6 +253,9 @@ async function start() {
         throw new Error('La conexión local no usa la cuenta limitada o falta el esquema aa_local.')
       }
       if (!rows[0].owner_ready) throw new Error('Prepara una credencial local del owner antes de iniciar el servidor.')
+      if (!rows[0].sessions_table) {
+        throw new Error('Aplica la migración local 010 para habilitar las sesiones persistentes.')
+      }
     } catch (error) {
       await localPool.end()
       throw error
@@ -261,15 +263,28 @@ async function start() {
   }
   const authenticate = createLocalAuth(localPool)
 
-  setInterval(() => {
-    const now = Date.now()
-    for (const [id, session] of sessions) if (session.expiresAt <= now) sessions.delete(id)
-  }, 10 * 60 * 1000).unref()
+  if (localPool) {
+    let pruning = false
+    setInterval(async () => {
+      if (pruning) return
+      pruning = true
+      try {
+        await sessions.prune()
+      } catch (error) {
+        console.error('No se pudieron limpiar las sesiones vencidas:', error.code || error.message)
+      } finally {
+        pruning = false
+      }
+    }, 60 * 60 * 1000).unref()
+  }
 
   const server = createServer(async (req, res) => {
     try {
       const rawPathname = (req.url || '/').split('?', 1)[0]
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+      if (url.pathname === '/api/live') {
+        return json(res, 200, { ok: true, mode: 'local' })
+      }
       if (url.pathname === '/api/health') {
         let database = 'not-configured'
         if (localPool) {
@@ -284,12 +299,13 @@ async function start() {
           ok: database !== 'unavailable', storage: 'available', database, mode: 'local',
         })
       }
-      if (url.pathname === '/api/local-session') return await handleSession(req, res, localPool)
+      if (url.pathname === '/api/local-session') return await handleSession(req, res, sessions)
       if (['/api/local-auth', '/api/local-auth/verify'].includes(url.pathname)) {
         if (req.method !== 'POST') return json(res, 405, { error: 'Método no permitido.' })
         if (!requireSameOrigin(req, res)) return
         const verifying = url.pathname.endsWith('/verify')
-        const active = verifying ? currentSession(req) : null
+        const token = sessionToken(req)
+        const active = verifying ? await sessions.find(token) : null
         if (verifying && !active) return json(res, 401, { error: 'Inicia sesión.' })
         const input = await readJsonBody(req)
         if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -298,23 +314,19 @@ async function start() {
         if (verifying) input.email = active.email
         const user = await authenticate(input, req.socket.remoteAddress, active?.userId)
         if (verifying) {
-          active.verifiedAt = Date.now()
+          if (!await sessions.verify(token)) return json(res, 401, { error: 'Inicia sesión.' })
           return json(res, 200, { ok: true })
         }
-        const previous = parseCookies(req)[cookieName]
-        if (previous) sessions.delete(previous)
-        const id = randomBytes(32).toString('base64url')
-        const expiresAt = Date.now() + 12 * 60 * 60 * 1000
-        sessions.set(id, { ...user, expiresAt, verifiedAt: Date.now() })
+        const id = await sessions.create(user, token)
         return json(res, 200, { user: { id: user.userId, email: user.email } }, {
-          'Set-Cookie': `${cookieName}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor((expiresAt - Date.now()) / 1000)}${req.socket.encrypted ? '; Secure' : ''}`,
+          'Set-Cookie': sessionCookie(req, id),
         })
       }
       if (url.pathname.startsWith('/api/local/')) {
-        return await handleLocalApi(req, res, url, localPool, currentSession, storageRoot)
+        return await handleLocalApi(req, res, url, localPool, () => sessions.find(sessionToken(req)), storageRoot)
       }
       if (rawPathname.startsWith('/uploaded/')) {
-        return await handleUploaded(req, res, { ...url, pathname: rawPathname }, storageRoot, localPool)
+        return await handleUploaded(req, res, { ...url, pathname: rawPathname }, storageRoot, sessions)
       }
       return await serveStatic(req, res, url)
     } catch (error) {

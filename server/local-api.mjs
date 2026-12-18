@@ -73,7 +73,7 @@ export async function handleLocalApi(req, res, url, pool, currentSession, storag
   if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(req.method)) {
     return reply(res, 405, { error: 'Método no permitido.' }, { Allow: 'GET, POST, PATCH, DELETE' })
   }
-  const session = currentSession(req)
+  const session = await currentSession(req)
   if (!session) return reply(res, 401, { error: 'Inicia sesión para consultar los datos locales.' })
   if (!pool) return reply(res, 503, { error: 'La base de datos local aún no está configurada.' })
 

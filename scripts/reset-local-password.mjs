@@ -16,14 +16,25 @@ const pool = createLocalPool()
 try {
   const salt = randomBytes(16).toString('hex')
   const hash = await passwordHash(password, salt)
-  const { rows } = await pool.query(`
-    UPDATE aa_local.login_credentials AS credentials
-    SET password_salt = $2, password_hash = $3, valid_until = 'infinity'::timestamptz
-    FROM aa_local.profiles AS profile
-    WHERE credentials.user_id = profile.id AND credentials.email = $1 AND profile.is_active
-    RETURNING credentials.user_id
-  `, [email, salt, hash])
-  if (rows.length !== 1) throw new Error('No hay una cuenta local activa con ese correo. No se cambió ninguna contraseña.')
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query(`
+      UPDATE aa_local.login_credentials AS credentials
+      SET password_salt = $2, password_hash = $3, valid_until = 'infinity'::timestamptz
+      FROM aa_local.profiles AS profile
+      WHERE credentials.user_id = profile.id AND credentials.email = $1 AND profile.is_active
+      RETURNING credentials.user_id
+    `, [email, salt, hash])
+    if (rows.length !== 1) throw new Error('No hay una cuenta local activa con ese correo. No se cambió ninguna contraseña.')
+    await client.query('DELETE FROM aa_local.sessions WHERE user_id = $1', [rows[0].user_id])
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
   console.log(`Contraseña local restablecida para ${email}.`)
 } finally {
   await pool.end()

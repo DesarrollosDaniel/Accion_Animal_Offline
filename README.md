@@ -140,4 +140,4 @@ Antes de implementar se deben confirmar:
 
 ## Estado
 
-La aplicación React/Vite consulta PostgreSQL local para acceso, mascotas y expedientes. El servidor local valida sesiones y protege los archivos en `uploaded/`. La migración `009_local_users.sql` habilita usuarios locales sin vencimiento de siete días; debe aplicarse en cada base antes de usar esta versión. La importación histórica y el despliegue en la PC definitiva se verifican por separado.
+La aplicación React/Vite consulta PostgreSQL local para acceso, mascotas y expedientes. El servidor local valida sesiones y protege los archivos en `uploaded/`. Aplica las migraciones locales hasta `010_local_sessions.sql` antes de usar esta versión. Las sesiones se conservan tras reiniciar la PC y siguen activas en el navegador mientras este conserve su cookie. Cerrar sesión, desactivar la cuenta o restablecer la contraseña revoca el acceso correspondiente. Una pestaña abierta vuelve a consultar al servidor cuando recupera la conexión.

@@ -20,8 +20,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { clearLocalSession, localFileUrl } from './lib/localFiles'
-import { currentLocalUser, localLogin, type LocalUser } from './lib/localAuth'
+import { localFileUrl } from './lib/localFiles'
+import { clearLocalSession, getLocalSession, localLogin, type LocalUser } from './lib/localAuth'
 import { vaccineOptions } from './lib/vaccines'
 import type { DetailedPet } from './components/PetDetails'
 import { localData, localWrite } from './lib/localApi'
@@ -520,7 +520,9 @@ function ReactivateUserForm({ user, onClose, onReactivated }: { user: Profile; o
   )
 }
 
-function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSignOut: () => Promise<void> }) {
+function Workspace({ session, connectionEpoch, connectionError, signOutError, onSignOut }: {
+  session: { user: LocalUser }; connectionEpoch: number; connectionError: string; signOutError: string; onSignOut: () => Promise<void>
+}) {
   const workspaceStorageKey = `accion-animal:workspace:${session.user.id}`
   const pendingDismissKey = `accion-animal:pending-dismissed:${session.user.id}`
   const restoredWorkspace = useMemo(() => {
@@ -561,8 +563,10 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
     try { return localStorage.getItem(pendingDismissKey) || '' } catch { return '' }
   })
   const [syncEpoch, setSyncEpoch] = useState(0)
+  const dataLoad = useRef(0)
 
   const loadData = useCallback(async () => {
+    const load = ++dataLoad.current
     setLoading(true)
     setError('')
     try {
@@ -571,10 +575,12 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
         localPets(),
         localData<{ activePets: number; inactivePets: number; clinicalRecords: number }>('summary'),
       ])
+      if (load !== dataLoad.current) return
       setProfile(localProfile)
       setPets(petList)
       setDashboardCounts(counts)
     } catch (cause) {
+      if (load !== dataLoad.current) return
       setError(cause instanceof Error ? cause.message : 'No fue posible cargar los datos locales.')
     }
     setLoading(false)
@@ -632,9 +638,9 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
     window.addEventListener('pending-writes-changed', refresh)
     window.addEventListener('pending-writes-synced', synced)
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('online', online); document.removeEventListener('visibilitychange', visible); window.removeEventListener('pending-writes-changed', refresh); window.removeEventListener('pending-writes-synced', synced) }
-  }, [session.user.id, loadData])
+  }, [session.user.id, loadData, connectionEpoch])
 
-  useEffect(() => { void loadData() }, [loadData])
+  useEffect(() => { void loadData() }, [loadData, connectionEpoch])
 
   useEffect(() => {
     if (loading || !selectedPetId || pets.some((pet) => pet.id === selectedPetId) || searchResults?.some((pet) => pet.id === selectedPetId)) return
@@ -695,7 +701,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [search, view])
+  }, [search, view, connectionEpoch])
 
   const filteredPets = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('es')
@@ -756,7 +762,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
   if (loading && !profile) return <div className="app-loader"><span className="loader" /><p>Cargando espacio de trabajo…</p></div>
 
   if (!profile || !profile.is_active) {
-    return <div className="app-loader"><p className="form-error">{error || 'Tu perfil no está disponible o se encuentra desactivado.'}</p>{pendingCount > 0 && <p>{pendingCount} cambio{pendingCount === 1 ? '' : 's'} pendiente{pendingCount === 1 ? '' : 's'} permanece{pendingCount === 1 ? '' : 'n'} guardado{pendingCount === 1 ? '' : 's'} en este dispositivo.</p>}<button className="button primary" onClick={() => void loadData()}>Reintentar</button><button className="button secondary" onClick={() => void onSignOut()}>Cerrar sesión</button></div>
+    return <div className="app-loader"><p className="form-error">{connectionError || error || 'Tu perfil no está disponible o se encuentra desactivado.'}</p>{signOutError && <p className="form-error" role="alert">{signOutError}</p>}{pendingCount > 0 && <p>{pendingCount} cambio{pendingCount === 1 ? '' : 's'} pendiente{pendingCount === 1 ? '' : 's'} permanece{pendingCount === 1 ? '' : 'n'} guardado{pendingCount === 1 ? '' : 's'} en este dispositivo.</p>}<button className="button primary" onClick={() => void loadData()}>Reintentar</button><button className="button secondary" onClick={() => void onSignOut()}>Cerrar sesión</button></div>
   }
 
   return (
@@ -797,6 +803,8 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
         </header>
 
         <div className="content">
+          {connectionError && <p className="form-error" role="status">{connectionError}</p>}
+          {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
           {error && <div className="alert error"><strong>No se pudo cargar toda la información.</strong><span>{error}</span></div>}
           {notice && <div className="alert success" role="status"><ShieldCheck size={18} /><span>{notice}</span></div>}
           {pendingCount > 0 && pendingSignature !== '' && pendingSignature === dismissedPendingSignature && <button className="button secondary pending-summary" onClick={showPendingNotice}>{pendingCount} pendiente{pendingCount === 1 ? '' : 's'} · Ver detalles</button>}
@@ -845,7 +853,7 @@ function Workspace({ session, onSignOut }: { session: { user: LocalUser }; onSig
                     <button className="button primary" onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(null) }}><ArrowLeft size={18} /> Volver a resultados</button>
                     <div><p className="eyebrow">Detalle de mascota</p><h3 id="selected-pet-title">{selectedPet.name}</h3></div>
                   </header>
-                  <Suspense fallback={<p>Cargando ficha…</p>}><PetDetails key={selectedPet.id} pet={selectedPet} userId={session.user.id} refreshSignal={syncEpoch} role={profile.role} professionalName={profile.display_name} onCopyGuardian={() => setModal('pet-copy')} onPetChanged={(updatedPet, movedList = false) => { setPets((current) => current.map((item) => item.id === updatedPet.id ? updatedPet : item)); setSearchResults((current) => current?.map((item) => item.id === updatedPet.id ? updatedPet : item) || null); if (movedList) { setSelectedPetId(null); void loadData() } }} onPetDeleted={() => { setSelectedPetId(null); setSearchResults(null); void loadData() }} onRecordsChanged={() => void localData<{ activePets: number; inactivePets: number; clinicalRecords: number }>('summary').then(setDashboardCounts).catch((cause) => setError(String(cause)))} /></Suspense>
+                  <Suspense fallback={<p>Cargando ficha…</p>}><PetDetails key={selectedPet.id} pet={selectedPet} userId={session.user.id} refreshSignal={syncEpoch + connectionEpoch} role={profile.role} professionalName={profile.display_name} onCopyGuardian={() => setModal('pet-copy')} onPetChanged={(updatedPet, movedList = false) => { setPets((current) => current.map((item) => item.id === updatedPet.id ? updatedPet : item)); setSearchResults((current) => current?.map((item) => item.id === updatedPet.id ? updatedPet : item) || null); if (movedList) { setSelectedPetId(null); void loadData() } }} onPetDeleted={() => { setSelectedPetId(null); setSearchResults(null); void loadData() }} onRecordsChanged={() => void localData<{ activePets: number; inactivePets: number; clinicalRecords: number }>('summary').then(setDashboardCounts).catch((cause) => setError(String(cause)))} /></Suspense>
                 </section>
               ) : filteredPets.length === 0 ? <EmptyState icon={PawPrint} title="Sin resultados" text={search ? 'Prueba con otro término de búsqueda.' : 'Todavía no hay mascotas registradas.'} /> : (
                 <div className="table-wrap responsive-table pet-table-wrap"><table><thead><tr><th>Mascota</th><th>Tutor</th><th>Teléfono</th><th>Especie / raza</th><th>Estado</th><th>Registro</th><th className="actions-column">Acción</th></tr></thead><tbody>{filteredPets.map((pet) => <tr className="clickable-row" key={pet.id} tabIndex={0} onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(pet.id) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pendingCreatedPetId.current = null; setSelectedPetId(pet.id) } }}><td data-label="Mascota"><div className="name-cell"><PetAvatar pet={pet} size={17} /><strong>{pet.name}</strong></div></td><td data-label="Tutor">{pet.guardian_name}</td><td data-label="Teléfono">{pet.guardian_phone || '—'}</td><td data-label="Especie / raza">{[pet.species, pet.breed].filter(Boolean).join(' · ') || '—'}</td><td data-label="Estado"><span className={`status ${pet.status}`}>{pet.status === 'active' ? 'Activo' : 'Deceso'}</span></td><td data-label="Registro">{formatDate(pet.created_at)}</td><td className="actions-column"><button className="text-button detail-button" onClick={() => { pendingCreatedPetId.current = null; setSelectedPetId(pet.id) }} aria-label={`Ver detalle de ${pet.name}`}>Abrir ficha</button></td></tr>)}</tbody></table></div>
@@ -876,38 +884,94 @@ export default function App() {
   const [user, setUser] = useState<LocalUser | null>(null)
   const [ready, setReady] = useState(false)
   const [localError, setLocalError] = useState('')
+  const [signOutError, setSignOutError] = useState('')
+  const [connectionEpoch, setConnectionEpoch] = useState(0)
+  const lastCheck = useRef<{ serverInstance?: string; failed: boolean }>({ failed: false })
+  const sessionRequest = useRef<AbortController | null>(null)
+  const signingOut = useRef(false)
+  const shouldCheck = !ready || Boolean(user || localError)
 
-  useEffect(() => {
-    void currentLocalUser().then(setUser).catch((cause) => setLocalError(String(cause))).finally(() => setReady(true))
-  }, [])
-
-  const connectLocalStorage = useCallback(async () => {
-    setLocalError('')
+  const checkSession = useCallback(async () => {
+    if (sessionRequest.current || signingOut.current) return
+    const request = new AbortController()
+    sessionRequest.current = request
+    const timer = window.setTimeout(() => request.abort(), 5000)
     try {
-      setUser(await currentLocalUser())
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : 'No fue posible conectar con el almacenamiento local.')
+      const { user: sessionUser, serverInstance } = await getLocalSession(request.signal)
+      if (sessionRequest.current !== request) return
+      const previous = lastCheck.current
+      lastCheck.current = { serverInstance, failed: false }
+      if (sessionUser && (previous.failed || (previous.serverInstance && previous.serverInstance !== serverInstance))) {
+        setConnectionEpoch((current) => current + 1)
+      }
+      setUser((current) => current?.id === sessionUser?.id && current?.email === sessionUser?.email ? current : sessionUser)
+      setLocalError('')
+    } catch {
+      if (sessionRequest.current !== request) return
+      lastCheck.current.failed = true
+      setLocalError('Sin conexión con el servidor local. Se reintentará automáticamente.')
+    } finally {
+      window.clearTimeout(timer)
+      if (sessionRequest.current === request) {
+        sessionRequest.current = null
+        setReady(true)
+      }
     }
   }, [])
 
+  useEffect(() => {
+    if (!shouldCheck) return
+    const check = () => { void checkSession() }
+    const visible = () => { if (document.visibilityState === 'visible') check() }
+    check()
+    const timer = window.setInterval(check, 15000)
+    window.addEventListener('online', check)
+    window.addEventListener('focus', check)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('online', check)
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', visible)
+      sessionRequest.current?.abort()
+      sessionRequest.current = null
+    }
+  }, [checkSession, shouldCheck])
+
   const signOut = useCallback(async () => {
-    await clearLocalSession()
-    setUser(null)
-    setLocalError('')
+    if (signingOut.current) return
+    signingOut.current = true
+    sessionRequest.current?.abort()
+    sessionRequest.current = null
+    setSignOutError('')
+    const request = new AbortController()
+    const timer = window.setTimeout(() => request.abort(), 5000)
+    try {
+      await clearLocalSession(request.signal)
+      setUser(null)
+      setLocalError('')
+    } catch {
+      setSignOutError('No se pudo confirmar el cierre de sesión. Inténtalo de nuevo cuando el servidor responda.')
+    } finally {
+      window.clearTimeout(timer)
+      signingOut.current = false
+    }
   }, [])
 
   if (!ready) return <div className="app-loader"><span className="loader" /><p>Preparando acceso seguro…</p></div>
+  if (user) return <Workspace key={user.id} session={{ user }} connectionEpoch={connectionEpoch} connectionError={localError} signOutError={signOutError} onSignOut={signOut} />
   if (localError) {
     return (
       <div className="app-loader local-error">
         <p className="form-error"><strong>El almacenamiento local no está disponible.</strong><br />{localError}</p>
         <p>Comprueba que abriste la aplicación desde la PC servidor o desde su dirección de red.</p>
         <div className="local-error-actions">
-          <button className="button primary" onClick={() => void connectLocalStorage()}>Reintentar</button>
+          <button className="button primary" onClick={() => void checkSession()}>Reintentar</button>
           <button className="button secondary" onClick={() => void signOut()}>Cerrar sesión</button>
         </div>
+        {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
       </div>
     )
   }
-  return user ? <Workspace session={{ user }} onSignOut={signOut} /> : <Login onLogin={setUser} />
+  return <Login onLogin={setUser} />
 }
