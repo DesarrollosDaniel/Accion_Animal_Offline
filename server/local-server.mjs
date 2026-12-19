@@ -2,6 +2,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { access, copyFile, mkdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { createServer } from 'node:http'
+import { pipeline } from 'node:stream/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -135,7 +136,13 @@ async function serveFile(req, res, filePath, options = {}) {
   }
   res.writeHead(200, headers)
   if (req.method === 'HEAD') return res.end()
-  createReadStream(filePath).pipe(res)
+  const file = createReadStream(filePath, { highWaterMark: 128 * 1024 })
+  try {
+    await pipeline(file, res)
+  } catch (error) {
+    if (error.code === 'ERR_STREAM_PREMATURE_CLOSE' || error.code === 'ECONNRESET') return
+    throw error
+  }
 }
 
 async function handleSession(req, res, sessions) {
@@ -330,14 +337,18 @@ async function start() {
       }
       return await serveStatic(req, res, url)
     } catch (error) {
+      if (res.headersSent) {
+        console.error('Error durante la transferencia de archivo:', error.code || error.message)
+        res.destroy()
+        return
+      }
       if (error instanceof LocalApiError) return json(res, error.status, { error: error.message })
       if (error?.code === '42P01') return json(res, 503, { error: 'Falta aplicar la migración local 003 para habilitar el acceso sin internet.' })
       if (error?.code === 'ENOENT') return json(res, 404, { error: 'Archivo no encontrado.' })
       if (error?.message === 'INVALID_PATH') return json(res, 400, { error: 'Ruta inválida.' })
       if (error?.message === 'UPLOAD_TOO_LARGE') return json(res, 413, { error: 'El archivo supera el límite configurado.' })
       console.error(error)
-      if (!res.headersSent) json(res, 500, { error: 'Error interno del servidor local.' })
-      else res.destroy()
+      json(res, 500, { error: 'Error interno del servidor local.' })
     }
   })
 
